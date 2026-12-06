@@ -1,0 +1,53 @@
+Copyright (c) 2026 AFgame (https://github.com/AFgame). Все права защищены.
+Copyright (c) 2026 AFgame (https://github.com/AFgame). All rights reserved.
+
+Проект «Последний квартал» начат 6 декабря 2026 года.
+Project "Last Quarter" started on December 6, 2026.
+
+--- РУССКИЙ ---
+
+Исходный код, графика, звуки, тексты, дизайн уровней и другие материалы
+этого репозитория (далее «Материалы») принадлежат правообладателю.
+Репозиторий открыт только для ознакомления.
+
+Разрешено:
+  1. Просматривать Материалы и изучать их как пример (референс).
+  2. Делать форк на GitHub в пределах, которые требуют правила GitHub
+     для публичных репозиториев, без права использовать форк иначе,
+     чем для просмотра.
+
+Без письменного разрешения правообладателя запрещено:
+  1. Копировать, изменять, распространять или публиковать Материалы
+     или их части.
+  2. Использовать Материалы в своих проектах, в том числе коммерческих.
+  3. Выпускать игру или её производные на любых площадках.
+
+Материалы предоставляются «как есть», без каких-либо гарантий.
+
+Сторонние библиотеки (например, Phaser, лицензия MIT) не входят в Материалы
+и распространяются на условиях своих лицензий.
+
+Для разрешений и вопросов: откройте Issue в этом репозитории.
+
+--- ENGLISH ---
+
+The source code, graphics, audio, text, level design and other materials in
+this repository (the "Materials") are owned by the copyright holder. This
+repository is published for viewing only.
+
+You may:
+  1. View the Materials and study them as a reference.
+  2. Fork this repository on GitHub to the extent required by GitHub's Terms
+     of Service for public repositories, for viewing purposes only.
+
+Without prior written permission from the copyright holder you may not:
+  1. Copy, modify, distribute or publish the Materials or any part of them.
+  2. Use the Materials in your own projects, including commercial ones.
+  3. Release the game or any derivative work on any platform.
+
+THE MATERIALS ARE PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND.
+
+Third-party libraries (for example Phaser, MIT License) are not part of the
+Materials and are licensed under their own terms.
+
+For permissions or questions, open an Issue in this repository.
