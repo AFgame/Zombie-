@@ -22,6 +22,7 @@ import {
   wavePlan,
 } from './config';
 import { Point, computeDistances, nextStep } from './pathfinding';
+import { LIFT, RUNNER_LOOKS, WALKER_LOOKS, makeBuildingRows, makeGround, makeProps, makeZombies } from './art';
 
 type Tool = BuildKind | 'sell';
 
@@ -33,7 +34,10 @@ interface Zombie {
   y: number;
   tile: Point;
   target: Point;
-  body: Phaser.GameObjects.Arc;
+  body: Phaser.GameObjects.Image;
+  texBase: string;
+  anim: number;
+  frame: number;
 }
 
 interface Tower {
@@ -41,7 +45,10 @@ interface Tower {
   spec: TowerSpec;
   tile: Point;
   cooldown: number;
-  body: Phaser.GameObjects.Rectangle;
+  base: Phaser.GameObjects.Image;
+  gun: Phaser.GameObjects.Image;
+  flash: Phaser.GameObjects.Image;
+  flashT: number;
   cost: number;
 }
 
@@ -52,14 +59,19 @@ interface Button {
 }
 
 const center = (t: Point) => ({ x: t.x * TILE + TILE / 2, y: t.y * TILE + TILE / 2 });
+/** Центр крыши: из-за наклона камеры крыша нарисована выше своей клетки. */
+const roofCenter = (t: Point) => ({ x: t.x * TILE + TILE / 2, y: t.y * TILE + TILE / 2 - LIFT });
+/** Порядок отрисовки: чем ниже на экране, тем ближе к камере. */
+const DEPTH_ROW = (rowBottom: number) => rowBottom;
 
 export class GameScene extends Phaser.Scene {
   private map!: Cell[][];
   private spawns: Point[] = [];
   private shelter!: Point;
-  private barricades = new Map<string, Phaser.GameObjects.Rectangle>();
+  private barricades = new Map<string, Phaser.GameObjects.Image>();
   private towers: Tower[] = [];
   private zombies: Zombie[] = [];
+  private decals: Phaser.GameObjects.Image[] = [];
   private dist!: number[][];
 
   private money = START_MONEY;
@@ -99,8 +111,10 @@ export class GameScene extends Phaser.Scene {
     this.drawMap();
     this.pathGfx = this.add.graphics();
     this.hoverGfx = this.add.graphics();
-    this.hpGfx = this.add.graphics().setDepth(5);
-    this.fxGfx = this.add.graphics().setDepth(6);
+    this.pathGfx.setDepth(0.2);
+    this.hoverGfx.setDepth(50);
+    this.hpGfx = this.add.graphics().setDepth(51);
+    this.fxGfx = this.add.graphics().setDepth(52);
     this.recomputePaths();
     this.createHud();
 
@@ -114,6 +128,7 @@ export class GameScene extends Phaser.Scene {
     this.barricades = new Map();
     this.towers = [];
     this.zombies = [];
+    this.decals = [];
     this.money = START_MONEY;
     this.survivors = START_SURVIVORS;
     this.wave = 0;
@@ -131,38 +146,26 @@ export class GameScene extends Phaser.Scene {
   // ---------- Карта ----------
 
   private drawMap() {
-    const g = this.add.graphics();
-    for (let y = 0; y < ROWS; y++) {
+    if (!this.textures.exists('ground')) {
+      makeGround(this, this.map);
+      makeBuildingRows(this, this.map);
+      makeZombies(this);
+      makeProps(this);
+    }
+    this.add.image(0, 0, 'ground').setOrigin(0).setDepth(0);
+    for (let row = 0; row < ROWS; row++) {
+      const key = `brow${row}`;
+      if (this.textures.exists(key)) this.add.image(0, row * TILE - LIFT, key).setOrigin(0).setDepth(DEPTH_ROW(row + 1));
+    }
+    this.add.image(0, 0, 'vignette').setOrigin(0).setDepth(45);
+    for (let y = 0; y < ROWS; y++)
       for (let x = 0; x < COLS; x++) {
         const c = this.map[y][x];
-        const px = x * TILE;
-        const py = y * TILE;
-        if (c === '#') {
-          g.fillStyle(0x3a3d45).fillRect(px, py, TILE, TILE);
-          g.fillStyle(0x464a54).fillRect(px + 4, py + 4, TILE - 8, TILE - 8);
-          // окна
-          g.fillStyle(0x2c2f36);
-          for (let i = 0; i < 2; i++) for (let j = 0; j < 2; j++) g.fillRect(px + 10 + i * 18, py + 10 + j * 18, 10, 8);
-        } else {
-          g.fillStyle(0x5c5a55).fillRect(px, py, TILE, TILE);
-          g.lineStyle(1, 0x67655f).strokeRect(px, py, TILE, TILE);
-        }
-        if (c === 'S') {
-          g.fillStyle(0x7a2e2e).fillRect(px + 4, py + 4, TILE - 8, TILE - 8);
-          this.spawns.push({ x, y });
-        }
-        if (c === 'H') {
-          g.fillStyle(0x2e7a4a).fillRect(px + 2, py + 2, TILE - 4, TILE - 4);
-          this.shelter = { x, y };
-        }
+        if (c === 'S') this.spawns.push({ x, y });
+        if (c === 'H') this.shelter = { x, y };
       }
-    }
-    for (const s of this.spawns) {
-      const c = center(s);
-      this.add.text(c.x, c.y, 'Z', { fontSize: '20px', color: '#ffb0b0', fontStyle: 'bold' }).setOrigin(0.5);
-    }
     const h = center(this.shelter);
-    this.add.text(h.x, h.y, 'H', { fontSize: '22px', color: '#d8ffe0', fontStyle: 'bold' }).setOrigin(0.5);
+    this.add.image(h.x, h.y, 'shelter').setDepth(h.y / TILE);
   }
 
   private key(p: Point) {
@@ -337,14 +340,18 @@ export class GameScene extends Phaser.Scene {
     }
     const c = center(t);
     if (kind === 'barricade') {
-      const body = this.add.rectangle(c.x, c.y, TILE - 8, TILE - 8, 0x8a6a3c).setStrokeStyle(3, 0x5a4424);
+      const body = this.add.image(c.x, c.y, 'barricade').setDepth(c.y / TILE).setAngle(Phaser.Math.Between(0, 3) * 90);
       this.barricades.set(this.key(t), body);
       this.money -= BARRICADE_COST;
       this.recomputePaths();
     } else {
       const spec = TOWERS[kind];
-      const body = this.add.rectangle(c.x, c.y, TILE - 14, TILE - 14, spec.color).setStrokeStyle(3, 0x1a1c20).setDepth(2);
-      this.towers.push({ kind, spec, tile: t, cooldown: 0, body, cost: spec.cost });
+      const rc = roofCenter(t);
+      const d = DEPTH_ROW(t.y + 1) + 0.1;
+      const base = this.add.image(rc.x, rc.y, `base_${kind}`).setDepth(d);
+      const gun = this.add.image(rc.x, rc.y, `gun_${kind}`).setDepth(d + 0.01).setRotation(Math.PI / 2);
+      const flash = this.add.image(rc.x, rc.y, 'flash').setDepth(d + 0.02).setVisible(false).setBlendMode(Phaser.BlendModes.ADD);
+      this.towers.push({ kind, spec, tile: t, cooldown: 0, base, gun, flash, flashT: 0, cost: spec.cost });
       this.money -= spec.cost;
     }
     this.refreshHud();
@@ -363,7 +370,9 @@ export class GameScene extends Phaser.Scene {
     }
     const tw = this.towerAt(t);
     if (tw) {
-      tw.body.destroy();
+      tw.base.destroy();
+      tw.gun.destroy();
+      tw.flash.destroy();
       this.towers = this.towers.filter((x) => x !== tw);
       this.money += Math.floor(tw.cost * SELL_REFUND);
       this.refreshHud();
@@ -375,7 +384,7 @@ export class GameScene extends Phaser.Scene {
     const txt = this.add
       .text(c.x, c.y - 20, msg, { fontSize: '14px', color: '#ffdddd', backgroundColor: '#000000aa', padding: { x: 4, y: 2 } })
       .setOrigin(0.5)
-      .setDepth(10);
+      .setDepth(55);
     this.tweens.add({ targets: txt, y: c.y - 44, alpha: 0, duration: 1200, onComplete: () => txt.destroy() });
   }
 
@@ -385,7 +394,7 @@ export class GameScene extends Phaser.Scene {
     if (!this.hover || this.gameOver) return;
     const t = this.hover;
     const px = t.x * TILE;
-    const py = t.y * TILE;
+    const py = t.y * TILE - (this.isRoad(t) ? 0 : LIFT);
     if (this.tool === 'sell') {
       g.lineStyle(3, 0xffaa44).strokeRect(px + 1, py + 1, TILE - 2, TILE - 2);
       return;
@@ -395,6 +404,7 @@ export class GameScene extends Phaser.Scene {
     g.lineStyle(2, ok ? 0x44ff88 : 0xff4444).strokeRect(px + 1, py + 1, TILE - 2, TILE - 2);
     if (this.tool !== 'barricade') {
       const c = center(t);
+      g.fillStyle(0xffffff, 0.06).fillCircle(c.x, c.y, TOWERS[this.tool].range * TILE);
       g.lineStyle(1, 0xffffff, 0.5).strokeCircle(c.x, c.y, TOWERS[this.tool].range * TILE);
     }
     const tw = this.towerAt(t);
@@ -424,10 +434,13 @@ export class GameScene extends Phaser.Scene {
   private spawnZombie(spec: ZombieSpec) {
     const s = this.spawns[Math.floor(Math.random() * this.spawns.length)];
     const c = center(s);
-    const body = this.add.circle(c.x, c.y, spec.radius, spec.color).setStrokeStyle(2, 0x1f2a16).setDepth(3);
+    const isRunner = spec === ZOMBIES.runner;
+    const looks = isRunner ? RUNNER_LOOKS : WALKER_LOOKS;
+    const texBase = `z_${isRunner ? 'runner' : 'walker'}_${Phaser.Math.Between(0, looks.length - 1)}_`;
+    const body = this.add.image(c.x, c.y, texBase + '0').setScale(spec.radius / (isRunner ? 9 : 11));
     const hp = Math.round(spec.hp * this.hpScale);
     const target = nextStep(this.dist, s) ?? s;
-    this.zombies.push({ spec, hp, maxHp: hp, x: c.x, y: c.y, tile: { ...s }, target, body });
+    this.zombies.push({ spec, hp, maxHp: hp, x: c.x, y: c.y, tile: { ...s }, target, body, texBase, anim: Math.random(), frame: 0 });
   }
 
   // ---------- Игровой цикл ----------
@@ -486,7 +499,19 @@ export class GameScene extends Phaser.Scene {
           step = 0;
         }
       }
-      z.body.setPosition(z.x, z.y);
+      // поворот по направлению движения и анимация шага
+      const tc = center(z.target);
+      const want = Math.atan2(tc.y - z.y, tc.x - z.x);
+      if (Math.hypot(tc.x - z.x, tc.y - z.y) > 1) {
+        z.body.rotation = Phaser.Math.Angle.RotateTo(z.body.rotation, want, 8 * dt);
+      }
+      z.anim += dt * (z.spec.speed / 40) * 2.5;
+      const f = Math.floor(z.anim) % 2;
+      if (f !== z.frame) {
+        z.frame = f;
+        z.body.setTexture(z.texBase + f);
+      }
+      z.body.setPosition(z.x, z.y).setDepth(z.y / TILE);
     }
   }
 
@@ -502,8 +527,19 @@ export class GameScene extends Phaser.Scene {
     this.zombies = this.zombies.filter((x) => x !== z);
   }
 
+  private bloodAt(x: number, y: number) {
+    const b = this.add
+      .image(x, y, `blood${Phaser.Math.Between(0, 2)}`)
+      .setDepth(0.1)
+      .setRotation(Math.random() * Math.PI * 2)
+      .setScale(0.8 + Math.random() * 0.5);
+    this.decals.push(b);
+    if (this.decals.length > 80) this.decals.shift()!.destroy();
+  }
+
   private fireTowers(dt: number) {
     for (const tw of this.towers) {
+      if (tw.flashT > 0 && (tw.flashT -= dt) <= 0) tw.flash.setVisible(false);
       tw.cooldown -= dt;
       if (tw.cooldown > 0) continue;
       const c = center(tw.tile);
@@ -522,9 +558,16 @@ export class GameScene extends Phaser.Scene {
       if (!best) continue;
       tw.cooldown = tw.spec.cooldown;
       best.hp -= tw.spec.damage;
-      this.tracers.push({ x1: c.x, y1: c.y, x2: best.x, y2: best.y, t: 0.08, color: tw.kind === 'mg' ? 0xffe08a : 0xbfe6ff });
+      const rc = roofCenter(tw.tile);
+      const ang = Math.atan2(best.y - rc.y, best.x - rc.x);
+      tw.gun.setRotation(ang);
+      const mx = rc.x + Math.cos(ang) * 22, my = rc.y + Math.sin(ang) * 22;
+      tw.flash.setPosition(mx, my).setVisible(true).setScale(tw.kind === 'mg' ? 0.8 : 1.1);
+      tw.flashT = 0.05;
+      this.tracers.push({ x1: mx, y1: my, x2: best.x, y2: best.y, t: 0.06, color: tw.kind === 'mg' ? 0xffe08a : 0xfff2c0 });
       if (best.hp <= 0) {
         this.money += best.spec.reward;
+        this.bloodAt(best.x, best.y);
         this.removeZombie(best);
       }
     }
@@ -534,7 +577,7 @@ export class GameScene extends Phaser.Scene {
     this.fxGfx.clear();
     this.tracers = this.tracers.filter((tr) => (tr.t -= dt) > 0);
     for (const tr of this.tracers) {
-      this.fxGfx.lineStyle(2, tr.color, 0.9).lineBetween(tr.x1, tr.y1, tr.x2, tr.y2);
+      this.fxGfx.lineStyle(1.5, tr.color, 0.8).lineBetween(tr.x1, tr.y1, tr.x2, tr.y2);
     }
     this.hpGfx.clear();
     for (const z of this.zombies) {
@@ -551,13 +594,13 @@ export class GameScene extends Phaser.Scene {
     const stars = this.survivors >= START_SURVIVORS ? 3 : this.survivors >= 12 ? 2 : 1;
     const title = win ? `Квартал удержан!  ${'★'.repeat(stars)}${'☆'.repeat(3 - stars)}` : 'Убежище пало';
     const sub = win ? `Спасено выживших: ${this.survivors} из ${START_SURVIVORS}` : `Продержались до волны ${this.wave}`;
-    this.add.rectangle(GAME_W / 2, MAP_H / 2, GAME_W, MAP_H, 0x000000, 0.65).setDepth(20);
-    this.add.text(GAME_W / 2, MAP_H / 2 - 50, title, { fontSize: '36px', color: '#ffffff' }).setOrigin(0.5).setDepth(21);
-    this.add.text(GAME_W / 2, MAP_H / 2, sub, { fontSize: '20px', color: '#cccccc' }).setOrigin(0.5).setDepth(21);
+    this.add.rectangle(GAME_W / 2, MAP_H / 2, GAME_W, MAP_H, 0x000000, 0.65).setDepth(60);
+    this.add.text(GAME_W / 2, MAP_H / 2 - 50, title, { fontSize: '36px', color: '#ffffff' }).setOrigin(0.5).setDepth(61);
+    this.add.text(GAME_W / 2, MAP_H / 2, sub, { fontSize: '20px', color: '#cccccc' }).setOrigin(0.5).setDepth(61);
     const btn = this.add
       .text(GAME_W / 2, MAP_H / 2 + 60, '  Заново  ', { fontSize: '24px', color: '#ffffff', backgroundColor: '#3a6f4a', padding: { x: 10, y: 6 } })
       .setOrigin(0.5)
-      .setDepth(21)
+      .setDepth(61)
       .setInteractive({ useHandCursor: true });
     btn.on('pointerdown', () => this.scene.restart());
   }
